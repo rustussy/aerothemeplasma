@@ -73,7 +73,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        enabled: !tasksMenu.sliderAnimation.running
+        enabled: true
         onClicked: {
             tasksMenu.setCurrentItem(wrapperItem);
             tasksMenuItem.clicked();

@@ -692,7 +692,9 @@ PlasmoidItem {
 
     function createJumpList(rootTask, modelIndex, args = {}) {
         const initialArgs = Object.assign(args, {
-            visualParent: rootTask,
+            // Using `visualParent` would override `tasksMenu.y` and bind the jump list to
+            // the taskbar, which is not what we want.
+            taskItem: rootTask,
             modelIndex: modelIndex,
             mpris2Source: mpris2Source,
             backend: backend,

@@ -16,7 +16,6 @@ import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.extras 2.0 as PlasmaExtras
 import org.kde.plasma.components 3.0 as PlasmaComponents
 import org.kde.plasma.private.mpris as Mpris
-import org.kde.kwindowsystem
 
 import org.kde.taskmanager as TaskManager
 
@@ -60,25 +59,29 @@ PlasmaCore.Dialog {
 
     readonly property int menuItemHeight: Kirigami.Units.smallSpacing*5
     readonly property int menuWidth: 238
-    readonly property int slide: Kirigami.Units.smallSpacing*3
+    property int settleTicks: 0
+    // Same as digitalclocklite CalendarView.qml's `flyoutMargin`.
+    readonly property int jumplistGap: Kirigami.Units.largeSpacing + Kirigami.Units.smallSpacing/2
+
     property bool finishedAnimating: false
 
     property bool showAllPlaces: false
     property bool alsoCloseTask: false
     property bool secondaryColumn: false
     property bool ownsAudioStreams: false
+    // The task this dialog was opened from.
+    property var taskItem: null
 
     property color backgroundColorStatic: "#f1f6fb"
     property color backgroundColorGradient: "white"
     property color borderColor: "#ccd9ea"
-    property alias sliderAnimation: sliderAnimation
 
     // Functions inherited from the original ContextMenu
     function get(modelProp) {
         return tasksModel.data(modelIndex, modelProp)
     }
     function showContextMenuWithAllPlaces() {
-        visualParent.showContextMenu({showAllPlaces: true});
+        taskItem.showContextMenu({showAllPlaces: true});
     }
 
     function newPlasmaMenuItem(parent) {
@@ -131,6 +134,8 @@ PlasmaCore.Dialog {
     visible: false
     opacity: 0
     objectName: "tasksMenuDialog"
+    // Identifier to be used with the jumplistslide KWin effect
+    title: "aero-jumplist"
     hideOnWindowDeactivate: true // Makes it so that the context menu disappears if it gets forcibly out of focus by an external event.
     flags: Qt.WindowStaysOnTopHint | Qt.Dialog
 
@@ -138,16 +143,6 @@ PlasmaCore.Dialog {
     Behavior on opacity {
         NumberAnimation { duration: 100; }
     }
-    Behavior on y {
-        NumberAnimation {
-            id: sliderAnimation
-            onRunningChanged: {
-                Plasmoid.setMouseGrab(true, tasksMenu);
-            }
-            duration: 150;
-        }
-    }
-
     // Tries to detect when the x position resets to 0.
     onXChanged: {
         if(tasksMenu.x !== xpos) {
@@ -156,13 +151,16 @@ PlasmaCore.Dialog {
     }
     onHeightChanged: {
         setPopupPosition();
+        // Postpone the reveal.
+        if (!tasksMenu.visible && ++settleTicks <= 20) {
+            settleTimer.restart();
+        }
     }
     function setPopupPosition() {
         var globalPos = parent.mapToGlobal(tasks.x, tasks.y);
         var screen = tasks.screenGeometry;
 
-        // Wayland bugs out with small jumplists for some reason
-        tasksMenu.y = globalPos.y - tasksMenu.height - (menuitems.isEmpty() ? Kirigami.Units.smallSpacing*3 : 0);
+        tasksMenu.y = globalPos.y - tasksMenu.height - jumplistGap;
 
         var parentPos = parent.mapToGlobal(taskX, taskY);
         xpos = parentPos.x + taskWidth / 2;
@@ -197,25 +195,29 @@ PlasmaCore.Dialog {
     location: PlasmaCore.Types.Floating;
     // Used publicly by other objects to show the dynamically created context menu.
     function show() {
-        if (!ownsAudioStreams && visualParent && visualParent.isWindow) {
-            ownsAudioStreams = visualParent.acquireAudioStreams({delay: false});
+        if (!ownsAudioStreams && taskItem && taskItem.isWindow) {
+            ownsAudioStreams = taskItem.acquireAudioStreams({delay: false});
         }
         loadDynamicLauncherActions(get(atm.LauncherUrlWithoutIcon));
+        // Reveal only after layout goes quiet, else the re-anchor jumps.
+        settleTicks = 0;
+        openTimer.start();
+        settleTimer.restart();
+    }
+
+    function revealMenu() {
         visible = true;
-        if(KWindowSystem.isPlatformX11) tasksMenu.y -= slide;
         opacity = 1;
         Qt.callLater(() => {Plasmoid.setMouseGrab(true, tasksMenu); tasksMenu.x = xpos;});
         if(xpos !== tasksMenu.x) tasksMenu.x = xpos;
-        openTimer.start();
     }
     // Closes the menu gracefully, by first showing a fade out animation before freeing the object from memory.
     function closeMenu() {
-        if (ownsAudioStreams && visualParent) {
-            visualParent.releaseAudioStreams();
+        if (ownsAudioStreams && taskItem) {
+            taskItem.releaseAudioStreams();
             ownsAudioStreams = false;
         }
         Plasmoid.disableBlurBehind(tasksMenu);
-        if(KWindowSystem.isPlatformX11) tasksMenu.y += slide;
         opacity = 0;
         closeTimer.start();
     }
@@ -381,14 +383,14 @@ PlasmaCore.Dialog {
         // is actually playing sound.
         // This way you can unmute, e.g. a telephony app, even after the conversation has ended,
         // so you still have it ringing later on.
-        if (tasksMenu.visualParent.hasAudioStream) {
+        if (tasksMenu.taskItem && tasksMenu.taskItem.hasAudioStream) {
             var muteItem = tasksMenu.newMenuItem(menuitems);
             muteItem.checkable = true;
             muteItem.checked = Qt.binding(function() {
-                return tasksMenu.visualParent && tasksMenu.visualParent.muted;
+                return tasksMenu.taskItem && tasksMenu.taskItem.muted;
             });
             muteItem.clicked.connect(function() {
-                tasksMenu.visualParent.toggleMuted();
+                tasksMenu.taskItem.toggleMuted();
                 muteItem.text = !muteItem.checked ? "Unmute" : "Mute";
                 muteItem.icon = !muteItem.checked ? "audio-volume-muted" : "audio-volume-high";
             });
@@ -400,7 +402,6 @@ PlasmaCore.Dialog {
 
     function delayedMenu(delay, func) {
         Plasmoid.disableBlurBehind(tasksMenu);
-        tasksMenu.y += slide;
         opacity = 0;
         delayTimer.interval = delay;
         delayTimer.repeat = false;
@@ -417,7 +418,6 @@ PlasmaCore.Dialog {
         Layout.maximumHeight: staticMenuItems.height + menuitems.height + Kirigami.Units.smallSpacing*3 - (!menuitems.isEmpty() ? 0 : Kirigami.Units.smallSpacing*2)
         // This is the last resort to avoiding the dialog displacement bug. It's set to correct the x position at a delay of 18ms.
         // This may result in a brief but noticeable jump in position when the context menu is shown.
-        //enabled: !sliderAnimation.running;
         Timer {
             id: delayTimer
         }
@@ -428,6 +428,13 @@ PlasmaCore.Dialog {
             onTriggered: {
                 tasksMenu.x = xpos;
             }
+        }
+        // Reveals the menu 16ms after the last height change.
+        Timer {
+            id: settleTimer
+            interval: 16
+            repeat: false
+            onTriggered: tasksMenu.revealMenu();
         }
         // Timer used to free the object from memory after the fade out animation has finished.
         Timer {
@@ -443,10 +450,6 @@ PlasmaCore.Dialog {
 
             function isEmpty() {
                 return menuitems.visibleChildren.length <= 2;
-            }
-            onHeightChanged: {
-                if(sliderAnimation.running)
-                    tasksMenu.y -= tasksMenu.slide;
             }
             spacing: Kirigami.Units.smallSpacing/2
             anchors {
@@ -492,7 +495,7 @@ PlasmaCore.Dialog {
                 id: launcherToggleAction
                 text: "Pin program to taskbar"
                 icon: "window-pin"
-                visible: visualParent
+                visible: taskItem
                 && get(atm.IsLauncher) !== true
                 && get(atm.IsStartup) !== true
                 && plasmoid.immutability !== PlasmaCore.Types.SystemImmutable
@@ -515,7 +518,7 @@ PlasmaCore.Dialog {
                 id: unpinFromTaskMan
 
                 enabled: visible
-                visible: (visualParent
+                visible: (taskItem
                 && Plasmoid.immutability !== PlasmaCore.Types.SystemImmutable
                 && !launcherToggleAction.visible)
 
@@ -532,9 +535,9 @@ PlasmaCore.Dialog {
             TasksMenuItemWrapper {
                 id: closeWindowItem
 
-                visible: (visualParent && get(atm.IsLauncher) !== true && get(atm.IsStartup) !== true)
+                visible: (taskItem && get(atm.IsLauncher) !== true && get(atm.IsStartup) !== true)
 
-                enabled: visualParent && get(atm.IsClosable) === true
+                enabled: taskItem && get(atm.IsClosable) === true
 
                 text: get(atm.IsGroupParent) ? "Close all windows" : "Close window"
                 //icon: "window-close" RIP ????-2024......
@@ -696,7 +699,7 @@ PlasmaCore.Dialog {
         Connections {
             target: Plasmoid;
             function onMouseEventDetected(mouse) {
-                if(!fscope.contains(Plasmoid.getPosition(fscope)) && !sliderAnimation.running) {
+                if(!fscope.contains(Plasmoid.getPosition(fscope))) {
                     tasksMenu.closeMenu();
                 }
             }
@@ -707,13 +710,13 @@ PlasmaCore.Dialog {
     Component.onCompleted: {
         backend.showAllPlaces.connect(showContextMenuWithAllPlaces)
         tasksMenu.backgroundHints = 2; // Sets the dialog background to the solid SVG variant.
-        tasksMenu.y = tasksMenu.taskY - tasksMenu.slide;
         Plasmoid.setMouseGrab(true, tasksMenu);
     }
     Component.onDestruction: {
         backend.showAllPlaces.disconnect(showContextMenuWithAllPlaces)
-        if (ownsAudioStreams && visualParent) {
-            visualParent.releaseAudioStreams();
+        if (ownsAudioStreams && taskItem) {
+            taskItem.releaseAudioStreams();
+            ownsAudioStreams = false;
         }
         if(alsoCloseTask)
             tasksModel.requestClose(modelIndex);
