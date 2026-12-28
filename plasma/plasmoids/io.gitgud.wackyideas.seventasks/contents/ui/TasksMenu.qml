@@ -71,6 +71,7 @@ PlasmaCore.Dialog {
     property bool ownsAudioStreams: false
     // The task this dialog was opened from.
     property var taskItem: null
+    property string panelEdge: "bottom"
 
     property color backgroundColorStatic: "#f1f6fb"
     property color backgroundColorGradient: "white"
@@ -131,18 +132,14 @@ PlasmaCore.Dialog {
     // Tasksmenu specific stuff
     property alias tMenu: tasksMenu
     property int xpos: -1 // Variable is used to keep track of the original x position which sometimes gets changed for no reason.
+    property bool closing: false
     visible: false
-    opacity: 0
     objectName: "tasksMenuDialog"
     // Identifier to be used with the jumplistslide KWin effect
-    title: "aero-jumplist"
+    title: "aero-jumplist:" + panelEdge
     hideOnWindowDeactivate: true // Makes it so that the context menu disappears if it gets forcibly out of focus by an external event.
     flags: Qt.WindowStaysOnTopHint | Qt.Dialog
 
-    // Used to animate the context menu appearing and disappearing.
-    Behavior on opacity {
-        NumberAnimation { duration: 100; }
-    }
     // Tries to detect when the x position resets to 0.
     onXChanged: {
         if(tasksMenu.x !== xpos) {
@@ -158,25 +155,49 @@ PlasmaCore.Dialog {
     }
     function setPopupPosition() {
         var globalPos = parent.mapToGlobal(tasks.x, tasks.y);
-        var screen = tasks.screenGeometry;
-
-        tasksMenu.y = globalPos.y - tasksMenu.height - jumplistGap;
-
         var parentPos = parent.mapToGlobal(taskX, taskY);
-        xpos = parentPos.x + taskWidth / 2;
-        tasksMenu.x = parentPos.x + taskWidth / 2;
-        xpos = parentPos.x +  taskWidth / 2 - Kirigami.Units.largeSpacing + 1;
-        xpos -= menuWidth / 2;
-        if(xpos <= screen.x) {
-            xpos = screen.x + Kirigami.Units.largeSpacing;
-            tasksMenu.x = screen.x + Kirigami.Units.largeSpacing;
-        }
-        if((xpos+tasksMenu.menuWidth) > (screen.x+screen.width)) {
-            xpos = screen.x + screen.width - tasksMenu.menuWidth - Kirigami.Units.largeSpacing*3;
-            tasksMenu.x = screen.x + screen.width - tasksMenu.menuWidth - Kirigami.Units.largeSpacing*3;
-        }
-        tasksMenu.x = xpos;
 
+        var screen = tasks.screenGeometry;
+        var spacing = Kirigami.Units.largeSpacing;
+
+        if (panelEdge === "top" || panelEdge === "bottom") {
+            xpos = parentPos.x + taskWidth / 2 - spacing + 1;
+            xpos -= menuWidth / 2;
+
+            if (xpos <= screen.x) {
+                xpos = screen.x + spacing;
+                tasksMenu.x = xpos;
+            }
+
+            if (xpos + tasksMenu.menuWidth > screen.x + screen.width) {
+                xpos = screen.x + screen.width - tasksMenu.menuWidth - spacing * 3;
+            }
+
+            tasksMenu.x = xpos;
+            tasksMenu.y = (panelEdge === "top")
+                ? globalPos.y + tasks.height + jumplistGap
+                : globalPos.y - tasksMenu.height - jumplistGap;
+        } else {
+            xpos = (panelEdge === "left")
+                ? globalPos.x + tasks.width + jumplistGap
+                : globalPos.x - tasksMenu.width - jumplistGap;
+
+            var ypos = parentPos.y + taskHeight / 2 - spacing + 1;
+
+            ypos -= tasksMenu.height / 2;
+
+            // Keep the popup within the screen vertically.
+            if (ypos <= screen.y) {
+                ypos = screen.y + spacing;
+            }
+
+            if (ypos + tasksMenu.height > screen.y + screen.height) {
+                ypos = screen.y + screen.height - tasksMenu.height - spacing * 3;
+            }
+
+            tasksMenu.x = xpos;
+            tasksMenu.y = ypos;
+        }
     }
     // If the context menu is no longer visible (most often when it loses focus), close the menu.
     onVisibleChanged: {
@@ -206,20 +227,23 @@ PlasmaCore.Dialog {
     }
 
     function revealMenu() {
+        closing = false;
         visible = true;
-        opacity = 1;
         Qt.callLater(() => {Plasmoid.setMouseGrab(true, tasksMenu); tasksMenu.x = xpos;});
         if(xpos !== tasksMenu.x) tasksMenu.x = xpos;
     }
     // Closes the menu gracefully, by first showing a fade out animation before freeing the object from memory.
     function closeMenu() {
+        if (closing) {
+            return;
+        }
+        closing = true;
         if (ownsAudioStreams && taskItem) {
             taskItem.releaseAudioStreams();
             ownsAudioStreams = false;
         }
         Plasmoid.disableBlurBehind(tasksMenu);
-        opacity = 0;
-        closeTimer.start();
+        tasksMenu.destroy();
     }
 
     function loadDynamicLauncherActions(launcherUrl) {
@@ -402,7 +426,6 @@ PlasmaCore.Dialog {
 
     function delayedMenu(delay, func) {
         Plasmoid.disableBlurBehind(tasksMenu);
-        opacity = 0;
         delayTimer.interval = delay;
         delayTimer.repeat = false;
         delayTimer.triggered.connect(func);
@@ -435,14 +458,6 @@ PlasmaCore.Dialog {
             interval: 16
             repeat: false
             onTriggered: tasksMenu.revealMenu();
-        }
-        // Timer used to free the object from memory after the fade out animation has finished.
-        Timer {
-            id: closeTimer
-            interval: 150
-            onTriggered: {
-                tasksMenu.destroy();
-            }
         }
         ColumnLayout {
             id: menuitems
@@ -527,7 +542,7 @@ PlasmaCore.Dialog {
                 onClicked: {
                     delayedMenu(150, function() {
                         tasksModel.requestRemoveLauncher(get(atm.LauncherUrlWithoutIcon));
-                        tasksMenu.destroy();
+                        tasksMenu.closeMenu();
                     });
                 }
             }

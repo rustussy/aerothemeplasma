@@ -691,6 +691,21 @@ PlasmoidItem {
     }
 
     function createJumpList(rootTask, modelIndex, args = {}) {
+        let panelEdge;
+        switch (Plasmoid.location) {
+            case PlasmaCore.Types.TopEdge:
+                panelEdge = "top";
+                break;
+            case PlasmaCore.Types.LeftEdge:
+                panelEdge = "left";
+                break;
+            case PlasmaCore.Types.RightEdge:
+                panelEdge = "right";
+                break;
+            default:
+                panelEdge = "bottom";
+                break;
+        }
         const initialArgs = Object.assign(args, {
             // Using `visualParent` would override `tasksMenu.y` and bind the jump list to
             // the taskbar, which is not what we want.
@@ -701,7 +716,8 @@ PlasmoidItem {
             taskWidth: rootTask.width,
             taskHeight: rootTask.height,
             taskX: rootTask.x,
-            taskY: rootTask.y
+            taskY: rootTask.y,
+            panelEdge: panelEdge
         });
         return jumpListComponent.createObject(rootTask, initialArgs);
     }
