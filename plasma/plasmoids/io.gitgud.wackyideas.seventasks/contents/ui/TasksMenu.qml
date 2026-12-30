@@ -424,14 +424,6 @@ PlasmaCore.Dialog {
         }
     }
 
-    function delayedMenu(delay, func) {
-        Plasmoid.disableBlurBehind(tasksMenu);
-        delayTimer.interval = delay;
-        delayTimer.repeat = false;
-        delayTimer.triggered.connect(func);
-        delayTimer.start();
-    }
-
     FocusScope {
         id: fscope
         focus: true
@@ -441,9 +433,6 @@ PlasmaCore.Dialog {
         Layout.maximumHeight: staticMenuItems.height + menuitems.height + Kirigami.Units.smallSpacing*3 - (!menuitems.isEmpty() ? 0 : Kirigami.Units.smallSpacing*2)
         // This is the last resort to avoiding the dialog displacement bug. It's set to correct the x position at a delay of 18ms.
         // This may result in a brief but noticeable jump in position when the context menu is shown.
-        Timer {
-            id: delayTimer
-        }
         Timer {
             id: openTimer
             interval: 25
@@ -540,10 +529,8 @@ PlasmaCore.Dialog {
                 text: i18n("Unpin program from taskbar")
                 icon: "window-unpin"
                 onClicked: {
-                    delayedMenu(150, function() {
-                        tasksModel.requestRemoveLauncher(get(atm.LauncherUrlWithoutIcon));
-                        tasksMenu.closeMenu();
-                    });
+                    tasksModel.requestRemoveLauncher(get(atm.LauncherUrlWithoutIcon));
+                    tasksMenu.closeMenu();
                 }
             }
 
